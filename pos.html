@@ -6,6 +6,7 @@
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
   <title>木亭鍋燒料理｜廚房接單看板 POS</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     body {
       font-family: "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
@@ -23,15 +24,23 @@
       <h1 class="text-lg font-bold tracking-wide">木亭鍋燒｜接單看板</h1>
       <span id="syncStatus" class="text-xs px-2.5 py-0.5 rounded-full bg-white/20">連線中…</span>
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-1.5">
       <button id="soundBtn" onclick="enableSound()" class="text-xs px-3 py-1.5 rounded-lg bg-amber-400 text-[#3A2D25] font-bold">
-        🔔 開啟提醒音
+        🔔 提醒音
       </button>
       <button onclick="switchTab('board')" id="tabBoard" class="text-xs px-3 py-1.5 rounded-lg bg-white text-[#7C3F32] font-bold">待煮看板</button>
       <button onclick="switchTab('pos')" id="tabPos" class="text-xs px-3 py-1.5 rounded-lg bg-white/20 text-white font-bold">現場記單</button>
-      <button onclick="switchTab('report')" id="tabReport" class="text-xs px-3 py-1.5 rounded-lg bg-white/20 text-white font-bold">今日營收</button>
+      <button onclick="switchTab('menu')" id="tabMenu" class="text-xs px-3 py-1.5 rounded-lg bg-white/20 text-white font-bold">售完/公休</button>
+      <button onclick="switchTab('inventory')" id="tabInventory" class="relative text-xs px-3 py-1.5 rounded-lg bg-white/20 text-white font-bold">
+        庫存補貨
+        <span id="lowStockBadge" class="hidden absolute -top-1.5 -right-1.5 bg-red-500 text-white text-[10px] w-4 h-4 rounded-full flex items-center justify-center">0</span>
+      </button>
+      <button onclick="switchTab('report')" id="tabReport" class="text-xs px-3 py-1.5 rounded-lg bg-white/20 text-white font-bold">銷售分析</button>
     </div>
   </header>
+
+  <!-- 單量補貨提醒橫幅 -->
+  <div id="restockAlertBar" class="hidden bg-amber-100 border-b border-amber-400 text-amber-900 text-xs font-bold px-4 py-2 text-center"></div>
 
   <!-- 分頁 1：待煮看板 -->
   <main id="viewBoard" class="flex-1 p-4 max-w-7xl w-full mx-auto">
@@ -45,19 +54,29 @@
     </div>
   </main>
 
-  <!-- 分頁 2：現場外帶快速記單 -->
+  <!-- 分頁 2：現場快速記單 -->
   <main id="viewPos" class="flex-1 p-4 max-w-6xl w-full mx-auto hidden">
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-      <!-- 左側品項按鈕 -->
       <div class="lg:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-2.5 content-start" id="posMenuGrid"></div>
 
-      <!-- 右側結帳與找零 -->
       <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8] shadow-sm flex flex-col justify-between gap-4">
-        <div>
-          <h3 class="font-bold text-[#5C2E24] mb-3">現場外帶明細</h3>
-          <div id="posCartList" class="space-y-2 max-h-60 overflow-y-auto text-sm"></div>
-          <input id="posNote" type="text" placeholder="整單備註（如：不要蔥、蛋全熟）" class="mt-3 w-full px-3 py-2 rounded-xl border border-[#D4C3B0] text-xs" />
+        <div class="space-y-3">
+          <h3 class="font-bold text-[#5C2E24]">現場記單明細</h3>
+          <div class="flex gap-2">
+            <button type="button" id="posBtnTakeout" onclick="setPosDining('外帶')" class="flex-1 py-1.5 text-xs rounded-lg font-bold bg-[#7C3F32] text-white">外帶</button>
+            <button type="button" id="posBtnDineIn" onclick="setPosDining('內用')" class="flex-1 py-1.5 text-xs rounded-lg font-bold bg-[#F0E8DE] text-[#5C4A3E]">內用</button>
+          </div>
+          <select id="posTableNo" class="hidden w-full px-3 py-2 rounded-xl border border-[#D4C3B0] text-xs bg-white">
+            <option value="1號桌">1 號桌</option>
+            <option value="2號桌">2 號桌</option>
+            <option value="3號桌">3 號桌</option>
+            <option value="4號桌">4 號桌</option>
+            <option value="吧台區">吧台區</option>
+          </select>
+          <div id="posCartList" class="space-y-2 max-h-52 overflow-y-auto text-sm"></div>
+          <input id="posNote" type="text" placeholder="整單備註（如：不要蔥、蛋全熟）" class="w-full px-3 py-2 rounded-xl border border-[#D4C3B0] text-xs" />
         </div>
+
         <div class="space-y-3 border-t border-[#E5D8C8] pt-3">
           <div class="flex justify-between font-bold text-lg">
             <span>應收金額</span>
@@ -92,26 +111,87 @@
     </div>
   </main>
 
-  <!-- 分頁 3：今日營收 -->
-  <main id="viewReport" class="flex-1 p-4 max-w-4xl w-full mx-auto hidden space-y-4">
+  <!-- 分頁 3：售完與公休控制 -->
+  <main id="viewMenu" class="flex-1 p-4 max-w-4xl w-full mx-auto hidden space-y-5">
+    <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8] space-y-3">
+      <h2 class="text-base font-bold text-[#5C2E24]">今日緊急店休開關（午市 / 晚市分開）</h2>
+      <div class="grid grid-cols-2 gap-3">
+        <button id="btnCloseLunch" onclick="toggleEmergencyClose('lunch')" class="py-3 rounded-xl font-bold text-sm border bg-emerald-50 border-emerald-400 text-emerald-800">
+          午市營業中（點此店休）
+        </button>
+        <button id="btnCloseDinner" onclick="toggleEmergencyClose('dinner')" class="py-3 rounded-xl font-bold text-sm border bg-emerald-50 border-emerald-400 text-emerald-800">
+          晚市營業中（點此店休）
+        </button>
+      </div>
+    </div>
+
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-bold text-[#5C2E24]">菜單販售狀態控制</h2>
+        <button onclick="loadPosMenuStatus()" class="text-xs px-3 py-1.5 rounded-lg bg-white border border-[#D4C3B0] font-bold">↻ 重新載入</button>
+      </div>
+      <div id="posMenuStatusList" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+    </div>
+  </main>
+
+  <!-- 分頁 4：庫存補貨 -->
+  <main id="viewInventory" class="flex-1 p-4 max-w-4xl w-full mx-auto hidden space-y-3">
+    <div class="flex items-center justify-between mb-2">
+      <h2 class="text-base font-bold text-[#5C2E24]">材料庫存與補貨提醒</h2>
+      <button onclick="loadInventory()" class="text-xs px-3 py-1.5 rounded-lg bg-white border border-[#D4C3B0] font-bold">↻ 重新整理</button>
+    </div>
+    <div id="inventoryList" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+  </main>
+
+  <!-- 分頁 5：銷售分析儀表板 -->
+  <main id="viewReport" class="flex-1 p-4 max-w-6xl w-full mx-auto hidden space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-base font-bold text-[#5C2E24]">銷售分析儀表板</h2>
+      <div class="flex gap-1.5">
+        <button onclick="loadAnalytics(1)" class="text-xs px-3 py-1.5 rounded-lg bg-white border border-[#D4C3B0] font-bold">今日</button>
+        <button onclick="loadAnalytics(7)" class="text-xs px-3 py-1.5 rounded-lg bg-[#7C3F32] text-white font-bold">近 7 天</button>
+        <button onclick="loadAnalytics(30)" class="text-xs px-3 py-1.5 rounded-lg bg-white border border-[#D4C3B0] font-bold">近 30 天</button>
+      </div>
+    </div>
+
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
       <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8]">
-        <p class="text-xs text-[#8A7668]">今日總營收</p>
+        <p class="text-xs text-[#8A7668]">期間總營收</p>
         <p id="statTotal" class="text-2xl font-bold text-[#7C3F32] mt-1">$0</p>
       </div>
       <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8]">
-        <p class="text-xs text-[#8A7668]">總單數</p>
-        <p id="statCount" class="text-2xl font-bold mt-1">0</p>
+        <p class="text-xs text-[#8A7668]">總單數 / 客單價</p>
+        <p class="text-lg font-bold mt-1"><span id="statCount">0</span> 單 <span class="text-xs text-[#8A7668] font-normal">($<span id="statAOV">0</span>/單)</span></p>
       </div>
       <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8]">
-        <p class="text-xs text-[#8A7668]">LINE 線上單</p>
-        <p id="statLine" class="text-2xl font-bold text-emerald-700 mt-1">0</p>
+        <p class="text-xs text-[#8A7668]">套餐升級率</p>
+        <p id="statComboRate" class="text-2xl font-bold text-amber-700 mt-1">0%</p>
       </div>
       <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8]">
-        <p class="text-xs text-[#8A7668]">現場外帶單</p>
-        <p id="statWalkIn" class="text-2xl font-bold text-blue-700 mt-1">0</p>
+        <p class="text-xs text-[#8A7668]">總碗數</p>
+        <p id="statBowls" class="text-2xl font-bold text-emerald-700 mt-1">0 碗</p>
       </div>
     </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8]">
+        <h3 class="text-sm font-bold text-[#5C2E24] mb-2">熱銷品項排行（碗數）</h3>
+        <canvas id="chartItems" height="200"></canvas>
+      </div>
+      <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8]">
+        <h3 class="text-sm font-bold text-[#5C2E24] mb-2">尖峰下單時段分布</h3>
+        <canvas id="chartHours" height="200"></canvas>
+      </div>
+      <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8]">
+        <h3 class="text-sm font-bold text-[#5C2E24] mb-2">湯頭偏好</h3>
+        <canvas id="chartSoups" height="200"></canvas>
+      </div>
+      <div class="bg-white rounded-2xl p-4 border border-[#E5D8C8]">
+        <h3 class="text-sm font-bold text-[#5C2E24] mb-2">每日營收趨勢</h3>
+        <canvas id="chartDaily" height="200"></canvas>
+      </div>
+    </div>
+
     <button onclick="copyDailyReport()" class="px-5 py-3 rounded-xl bg-[#06C755] text-white font-bold text-sm">
       一鍵複製今日營收明細（可貼 LINE 記帳）
     </button>
@@ -122,8 +202,10 @@
     // ⚙️ 系統設定（請替換為你的 GAS /exec 網址）
     // ==========================================
     const CONFIG = {
-      APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwOiZeCnm_OZTp09isoCLZ8Q3TJOUcgGNxwHx4o0KUZs657o39jkyZigJnKcP92j98/exec",
-      POLL_INTERVAL_MS: 10000
+      APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbwAvqIITi8d-1xXlbdJOyAUkJMhBT2DpUbADnJhhu5_c-ZawaiPjpVREBpha_SFhZVq/exec",
+      POLL_INTERVAL_MS: 10000,
+      RESTOCK_ORDER_LIMIT: 40,
+      RESTOCK_BOWL_LIMIT: 50
     };
 
     const QUICK_POS_MENU = [
@@ -147,13 +229,20 @@
     let soundEnabled = false;
     let audioCtx = null;
     let posCart = [];
+    let posDining = "外帶";
+    let emergencyState = { lunch: false, dinner: false };
+    let chartInstances = {};
+
+    function isGasConfigured() {
+      return CONFIG.APPS_SCRIPT_URL && !CONFIG.APPS_SCRIPT_URL.includes("請貼上");
+    }
 
     function enableSound() {
       soundEnabled = true;
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       playBeep();
       const btn = document.getElementById("soundBtn");
-      btn.textContent = "🔊 提醒音已開啟";
+      btn.textContent = "🔊 已開";
       btn.className = "text-xs px-3 py-1.5 rounded-lg bg-emerald-400 text-[#1E3A2F] font-bold";
     }
 
@@ -171,19 +260,21 @@
     }
 
     function switchTab(tab) {
-      ["board", "pos", "report"].forEach(t => {
+      ["board", "pos", "menu", "inventory", "report"].forEach(t => {
         document.getElementById("view" + t[0].toUpperCase() + t.slice(1)).classList.toggle("hidden", t !== tab);
         const btn = document.getElementById("tab" + t[0].toUpperCase() + t.slice(1));
         btn.className = t === tab
-          ? "text-xs px-3 py-1.5 rounded-lg bg-white text-[#7C3F32] font-bold"
-          : "text-xs px-3 py-1.5 rounded-lg bg-white/20 text-white font-bold";
+          ? "relative text-xs px-3 py-1.5 rounded-lg bg-white text-[#7C3F32] font-bold"
+          : "relative text-xs px-3 py-1.5 rounded-lg bg-white/20 text-white font-bold";
       });
-      if (tab === "report") renderReport();
+      if (tab === "menu") { loadSettingsStatus(); loadPosMenuStatus(); }
+      if (tab === "inventory") loadInventory();
+      if (tab === "report") loadAnalytics(7);
     }
 
     async function fetchOrders(playAlert = true) {
       const statusEl = document.getElementById("syncStatus");
-      if (!CONFIG.APPS_SCRIPT_URL || CONFIG.APPS_SCRIPT_URL.includes("請貼上")) {
+      if (!isGasConfigured()) {
         statusEl.textContent = "未設定 GAS 網址";
         return;
       }
@@ -201,7 +292,7 @@
           isFirstLoad = false;
           allOrders = json.orders;
           renderBoard();
-          renderReport();
+          checkOrderRestockAlert();
           statusEl.textContent = "即時連線中";
           statusEl.className = "text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/80";
           if (hasNew && playAlert) playBeep();
@@ -209,6 +300,19 @@
       } catch (err) {
         statusEl.textContent = "同步失敗，重試中…";
         statusEl.className = "text-xs px-2.5 py-0.5 rounded-full bg-red-500/80";
+      }
+    }
+
+    function checkOrderRestockAlert() {
+      const validOrders = allOrders.filter(o => o.status !== "已取消");
+      const orderCount = validOrders.length;
+      const bowlCount = validOrders.reduce((s, o) => s + (Array.isArray(o.items) ? o.items.length : 0), 0);
+      const bar = document.getElementById("restockAlertBar");
+      if (orderCount >= CONFIG.RESTOCK_ORDER_LIMIT || bowlCount >= CONFIG.RESTOCK_BOWL_LIMIT) {
+        bar.textContent = `⚠️ 今日已累計 ${orderCount} 單 / ${bowlCount} 碗，建議檢查高湯、麵體與外帶包材是否需要補貨！`;
+        bar.classList.remove("hidden");
+      } else {
+        bar.classList.add("hidden");
       }
     }
 
@@ -226,7 +330,7 @@
       empty.classList.add("hidden");
 
       grid.innerHTML = pending.map(o => {
-        const isLine = o.source.includes("LINE");
+        const isLine = String(o.source).includes("LINE");
         const badgeClass = isLine ? "bg-emerald-100 text-emerald-800" : "bg-blue-100 text-blue-800";
         const borderClass = isLine ? "border-emerald-400" : "border-blue-400";
         const itemsHtml = (o.items || []).map((i, idx) => `
@@ -245,7 +349,7 @@
                 <span class="text-lg font-extrabold">#${o.id}</span>
                 <span class="text-xs font-bold px-2.5 py-0.5 rounded-full ${badgeClass}">${o.source}</span>
               </div>
-              <p class="text-xs text-[#6E5B4F] mb-3">取餐：<strong>${o.pickupTime}</strong>｜${o.customerName} ${o.customerPhone}</p>
+              <p class="text-xs text-[#6E5B4F] mb-3">取餐/桌號：<strong>${o.pickupTime}</strong>｜${o.customerName} ${o.customerPhone}</p>
               <div class="bg-[#FBF8F4] rounded-xl px-3 py-1 mb-3">${itemsHtml}</div>
             </div>
             <div class="flex items-center justify-between pt-2 border-t border-[#E5D8C8]">
@@ -266,22 +370,28 @@
       const target = allOrders.find(o => o.id === orderId);
       if (target) target.status = "已完成";
       renderBoard();
-      renderReport();
-
-      if (CONFIG.APPS_SCRIPT_URL && !CONFIG.APPS_SCRIPT_URL.includes("請貼上")) {
-        try {
-          await fetch(CONFIG.APPS_SCRIPT_URL, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({ action: "complete", orderId })
-          });
-        } catch (err) {
-          console.error(err);
-        }
+      if (isGasConfigured()) {
+        await fetch(CONFIG.APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "complete", orderId })
+        });
       }
     }
 
-    // 現場點餐 POS
+    // 現場記單 POS
+    function setPosDining(type) {
+      posDining = type;
+      const isDineIn = type === "內用";
+      document.getElementById("posBtnTakeout").className = isDineIn
+        ? "flex-1 py-1.5 text-xs rounded-lg font-bold bg-[#F0E8DE] text-[#5C4A3E]"
+        : "flex-1 py-1.5 text-xs rounded-lg font-bold bg-[#7C3F32] text-white";
+      document.getElementById("posBtnDineIn").className = isDineIn
+        ? "flex-1 py-1.5 text-xs rounded-lg font-bold bg-[#7C3F32] text-white"
+        : "flex-1 py-1.5 text-xs rounded-lg font-bold bg-[#F0E8DE] text-[#5C4A3E]";
+      document.getElementById("posTableNo").classList.toggle("hidden", !isDineIn);
+    }
+
     function renderPosMenu() {
       document.getElementById("posMenuGrid").innerHTML = QUICK_POS_MENU.map((m, idx) => `
         <button onclick="addPosItem(${idx})" class="bg-white rounded-2xl p-3.5 border border-[#E5D8C8] text-left shadow-sm active:scale-95 transition">
@@ -305,14 +415,10 @@
           </div>
         </div>
       `).join("");
-      const total = posCart.reduce((s, i) => s + i.price, 0);
-      document.getElementById("posTotal").textContent = `$${total}`;
+      document.getElementById("posTotal").textContent = `$${posCart.reduce((s, i) => s + i.price, 0)}`;
       calcChange();
     }
-    function setCash(val) {
-      document.getElementById("cashReceived").value = val;
-      calcChange();
-    }
+    function setCash(val) { document.getElementById("cashReceived").value = val; calcChange(); }
     function calcChange() {
       const total = posCart.reduce((s, i) => s + i.price, 0);
       const recv = Number(document.getElementById("cashReceived").value || 0);
@@ -327,12 +433,15 @@
 
       const now = new Date();
       const orderId = "W" + String(now.getHours()).padStart(2, "0") + String(now.getMinutes()).padStart(2, "0") + String(now.getSeconds()).padStart(2, "0");
+      const isDineIn = posDining === "內用";
+      const tableNo = document.getElementById("posTableNo").value;
+
       const newOrder = {
         orderId,
         id: orderId,
-        source: "現場外帶",
+        source: isDineIn ? "現場內用" : "現場外帶",
         status: "待製作",
-        pickupTime: "現場等候",
+        pickupTime: isDineIn ? tableNo : "現場等候",
         customerName: "現場顧客",
         customerPhone: "",
         payment: document.getElementById("posPayment").value,
@@ -347,9 +456,10 @@
       document.getElementById("cashReceived").value = "";
       renderPosCart();
       renderBoard();
+      checkOrderRestockAlert();
       switchTab("board");
 
-      if (CONFIG.APPS_SCRIPT_URL && !CONFIG.APPS_SCRIPT_URL.includes("請貼上")) {
+      if (isGasConfigured()) {
         await fetch(CONFIG.APPS_SCRIPT_URL, {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=utf-8" },
@@ -358,14 +468,155 @@
       }
     }
 
-    function renderReport() {
-      const total = allOrders.reduce((s, o) => s + Number(o.total || 0), 0);
-      const lineCount = allOrders.filter(o => o.source.includes("LINE")).length;
-      const walkInCount = allOrders.filter(o => !o.source.includes("LINE")).length;
-      document.getElementById("statTotal").textContent = `$${total}`;
-      document.getElementById("statCount").textContent = allOrders.length;
-      document.getElementById("statLine").textContent = lineCount;
-      document.getElementById("statWalkIn").textContent = walkInCount;
+    // 公休與售完控制
+    async function loadSettingsStatus() {
+      if (!isGasConfigured()) return;
+      try {
+        const res = await fetch(`${CONFIG.APPS_SCRIPT_URL}?type=settings`);
+        const json = await res.json();
+        if (!json.ok) return;
+        emergencyState.lunch = !!json.emergencyLunchClose;
+        emergencyState.dinner = !!json.emergencyDinnerClose;
+        updateCloseButtons();
+      } catch (e) {}
+    }
+
+    function updateCloseButtons() {
+      const bL = document.getElementById("btnCloseLunch");
+      const bD = document.getElementById("btnCloseDinner");
+      bL.textContent = emergencyState.lunch ? "午市緊急店休中（點此恢復）" : "午市營業中（點此店休）";
+      bL.className = emergencyState.lunch
+        ? "py-3 rounded-xl font-bold text-sm border bg-red-600 text-white"
+        : "py-3 rounded-xl font-bold text-sm border bg-emerald-50 border-emerald-400 text-emerald-800";
+      bD.textContent = emergencyState.dinner ? "晚市緊急店休中（點此恢復）" : "晚市營業中（點此店休）";
+      bD.className = emergencyState.dinner
+        ? "py-3 rounded-xl font-bold text-sm border bg-red-600 text-white"
+        : "py-3 rounded-xl font-bold text-sm border bg-emerald-50 border-emerald-400 text-emerald-800";
+    }
+
+    async function toggleEmergencyClose(period) {
+      const next = !emergencyState[period];
+      emergencyState[period] = next;
+      updateCloseButtons();
+      if (isGasConfigured()) {
+        await fetch(CONFIG.APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({ action: "toggleEmergencyClose", period, closed: next })
+        });
+      }
+    }
+
+    async function loadPosMenuStatus() {
+      const listEl = document.getElementById("posMenuStatusList");
+      if (!isGasConfigured()) { listEl.innerHTML = `<p class="text-sm text-[#8A7668]">尚未設定 GAS 網址</p>`; return; }
+      listEl.innerHTML = `<p class="text-sm text-[#8A7668]">載入菜單中…</p>`;
+      try {
+        const res = await fetch(`${CONFIG.APPS_SCRIPT_URL}?type=menu`);
+        const json = await res.json();
+        if (!json.ok) throw new Error();
+        const items = json.menu.filter(m => !["換麵加價", "升級套餐"].includes(m.category));
+        listEl.innerHTML = items.map(item => {
+          const isSoldOut = item.status === "售完";
+          return `
+            <div class="bg-white rounded-2xl p-3.5 border border-[#E5D8C8] flex items-center justify-between gap-2">
+              <div>
+                <p class="font-bold text-sm ${isSoldOut ? 'line-through text-gray-400' : 'text-[#3A2D25]'}">${item.name}</p>
+                <p class="text-xs text-[#8A7668]">$${item.price}・${item.category}</p>
+              </div>
+              <button onclick="toggleMenuStatus('${item.id}', '${isSoldOut ? '販售中' : '售完'}')"
+                class="px-3.5 py-2 rounded-xl text-xs font-bold ${isSoldOut ? 'bg-emerald-600 text-white' : 'bg-red-100 text-red-700 border border-red-300'}">
+                ${isSoldOut ? '恢復販售' : '設為售完'}
+              </button>
+            </div>
+          `;
+        }).join("");
+      } catch (e) {
+        listEl.innerHTML = `<p class="text-sm text-red-600">載入失敗，請確認 GAS 網址</p>`;
+      }
+    }
+
+    async function toggleMenuStatus(id, nextStatus) {
+      await fetch(CONFIG.APPS_SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "updateMenuStatus", id, status: nextStatus })
+      });
+      loadPosMenuStatus();
+    }
+
+    // 庫存補貨
+    async function loadInventory() {
+      if (!isGasConfigured()) return;
+      try {
+        const res = await fetch(`${CONFIG.APPS_SCRIPT_URL}?type=inventory`);
+        const json = await res.json();
+        if (!json.ok) return;
+
+        const badge = document.getElementById("lowStockBadge");
+        if (json.lowStockCount > 0) {
+          badge.textContent = json.lowStockCount;
+          badge.classList.remove("hidden");
+        } else {
+          badge.classList.add("hidden");
+        }
+
+        document.getElementById("inventoryList").innerHTML = json.inventory.map(item => `
+          <div class="bg-white rounded-2xl p-3.5 border-2 ${item.isLow ? 'border-red-400 bg-red-50/40' : 'border-[#E5D8C8]'} flex items-center justify-between gap-2">
+            <div>
+              <p class="font-bold text-sm ${item.isLow ? 'text-red-700' : 'text-[#3A2D25]'}">${item.isLow ? '⚠️ ' : ''}${item.name}</p>
+              <p class="text-xs text-[#6E5B4F] mt-0.5">剩餘：<strong class="text-base ${item.isLow ? 'text-red-600' : ''}">${item.stock}</strong> ${item.unit}（安全庫存 ${item.safety}）</p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button onclick="adjustStock('${item.id}', ${item.stock - 1})" class="w-8 h-8 rounded-lg bg-[#F0E8DE] font-bold text-sm">-</button>
+              <button onclick="adjustStock('${item.id}', ${item.stock + 10})" class="px-2.5 h-8 rounded-lg bg-emerald-600 text-white font-bold text-xs">+10 補貨</button>
+            </div>
+          </div>
+        `).join("");
+      } catch (e) {}
+    }
+
+    async function adjustStock(id, nextStock) {
+      await fetch(CONFIG.APPS_SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "updateInventory", id, stock: Math.max(0, nextStock) })
+      });
+      loadInventory();
+    }
+
+    // 銷售分析
+    async function loadAnalytics(days = 7) {
+      if (!isGasConfigured()) return;
+      try {
+        const res = await fetch(`${CONFIG.APPS_SCRIPT_URL}?type=analytics&days=${days}`);
+        const data = await res.json();
+        if (!data.ok) return;
+
+        document.getElementById("statTotal").textContent = `$${data.totalRevenue.toLocaleString()}`;
+        document.getElementById("statCount").textContent = data.totalOrders;
+        document.getElementById("statAOV").textContent = data.avgOrderValue;
+        document.getElementById("statComboRate").textContent = `${data.comboRate}%`;
+        document.getElementById("statBowls").textContent = `${data.totalBowls} 碗`;
+
+        drawChart("chartItems", "bar", data.topItems, "#7C3F32", "碗數", true);
+        drawChart("chartHours", "bar", data.hourStats, "#3E5C50", "碗數", false);
+        drawChart("chartSoups", "doughnut", data.soupStats, ["#7C3F32", "#C27D4B", "#3E5C50", "#8A7668", "#D4A373"], "碗數", false);
+        drawChart("chartDaily", "line", data.dailyRev, "#8C3F30", "營收 ($)", false);
+      } catch (err) {}
+    }
+
+    function drawChart(canvasId, type, list, color, label, horizontal) {
+      if (chartInstances[canvasId]) chartInstances[canvasId].destroy();
+      const ctx = document.getElementById(canvasId).getContext("2d");
+      chartInstances[canvasId] = new Chart(ctx, {
+        type,
+        data: {
+          labels: list.map(x => x.label),
+          datasets: [{ label, data: list.map(x => x.value), backgroundColor: color, borderColor: type === "line" ? color : "#fff", borderWidth: type === "line" ? 2 : 1, tension: 0.3, fill: false }]
+        },
+        options: { responsive: true, indexAxis: horizontal ? "y" : "x", plugins: { legend: { display: type === "doughnut" } } }
+      });
     }
 
     function copyDailyReport() {
@@ -376,6 +627,7 @@
 
     renderPosMenu();
     fetchOrders(false);
+    loadInventory();
     setInterval(() => fetchOrders(true), CONFIG.POLL_INTERVAL_MS);
   </script>
 </body>
